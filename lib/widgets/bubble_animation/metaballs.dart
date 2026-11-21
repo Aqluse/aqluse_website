@@ -487,7 +487,8 @@ class _MetaballRenderer {
     int covers = 0;
     for (int n = 0; n < _nearBubbles.length; n++) {
       final c = _nearBubbles[n];
-      if (c.index <= q.lower.index) continue;
+      // A bubble fading in lets what's below show through, so it doesn't cover.
+      if (c.index <= q.lower.index || c.opacity < 1) continue;
       final inner = _coverRadius(c);
       if (inner <= 0 || !q.insideCircle(c.position.dx, c.position.dy, inner)) {
         continue;
@@ -509,6 +510,8 @@ class _MetaballRenderer {
     int covers = 0;
     for (int k = bubbles.length - 1; k >= 0; k--) {
       final b = bubbles[k];
+      // A bubble fading in lets what's below show through, so it doesn't cover.
+      if (b.opacity < 1) continue;
       final inner = _coverRadius(b);
       if (inner <= 0 ||
           _farRectDistSq(

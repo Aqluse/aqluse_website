@@ -81,6 +81,20 @@ float spotKeep(vec2 p, vec3 s, float o) {
   return 1.0 - clamp(o * (1.0 - t), 0.0, 1.0);
 }
 
+// Stacks a layer (premultiplied surface s, mask m and glow g; s.a is the layer's opacity) over
+// the stack with coverage c: source-over, so what's stacked below shows through a layer that
+// is fading in (opacity < 1). For opaque layers this equals mix(stack, layer, c).
+void stackLayer(
+    float c, vec4 s, vec4 m, float g,
+    inout vec4 stackSurface, inout vec4 stackMask, inout float stackGlow,
+    inout float stackKeep) {
+  float below = 1.0 - c * s.a;
+  stackSurface = c * s + stackSurface * below;
+  stackMask = c * m + stackMask * below;
+  stackGlow = c * g + stackGlow * below;
+  stackKeep *= 1.0 - c;
+}
+
 // Applies one event `ev` with packed colors `ec` (see the layout above).
 //
 // d, wSum, surface, mask, glow: union distance (smooth min) and proximity-weighted sums.
@@ -109,10 +123,7 @@ void applyEvent(
       mask += lw * lm;
       glow += lw * lg;
       float ci = stacking * clamp(0.5 - de / edge, 0.0, 1.0);
-      stackSurface = mix(stackSurface, ls, ci);
-      stackMask = mix(stackMask, lm, ci);
-      stackGlow = mix(stackGlow, lg, ci);
-      stackKeep *= 1.0 - ci;
+      stackLayer(ci, ls, lm, lg, stackSurface, stackMask, stackGlow, stackKeep);
     }
   } else {
     // Neck between the current lower bubble and this one: only the coverage their smooth
@@ -131,10 +142,7 @@ void applyEvent(
         vec4 ns = (lw * ls + wu * premulRgb(ec.x, o)) * invN;
         vec4 nm = (lw * lm + wu * premulRgb(ec.y, o)) * invN;
         float ng = (lw * lg + wu * glowAlpha(p, vec4(ev.xyz, o))) * invN;
-        stackSurface = mix(stackSurface, ns, cn);
-        stackMask = mix(stackMask, nm, cn);
-        stackGlow = mix(stackGlow, ng, cn);
-        stackKeep *= 1.0 - cn;
+        stackLayer(cn, ns, nm, ng, stackSurface, stackMask, stackGlow, stackKeep);
       }
     }
   }
@@ -151,10 +159,10 @@ void main() {
   vec4 mask = vec4(0.0);    // premultiplied
   float glow = 0.0;         // white, premultiplied alpha
 
-  // Stacking: bubbles and necks arrive bottom to top (event order), so lerping towards each
-  // one's values by its own coverage leaves the top covering one's values, with a soft
-  // transition across its edge. stackKeep = how much of the pixel is outside every bubble and
-  // stacked neck (there the weighted blend is used).
+  // Stacking: bubbles and necks arrive bottom to top (event order), and each is composited
+  // over the stack by its own coverage (see stackLayer), so the top covering one wins, with a
+  // soft transition across its edge. stackKeep = how much of the pixel is outside every bubble
+  // and stacked neck (there the weighted blend shows through).
   float stacking = uParams1.x;
   // Transition width across the top bubble's edge: max(edge fade, AA width).
   float edge = uParams1.y;
@@ -196,15 +204,10 @@ void main() {
     mask *= invW;
     glow *= invW;
 
-    // Inside bubbles and stacked necks: the stacked (top) values; the stack sums started from 0
-    // and carry total weight `inside`, hence the normalization.
-    float inside = 1.0 - stackKeep;
-    if (inside > 0.0) {
-      float invInside = 1.0 / inside;
-      surface = mix(surface, stackSurface * invInside, inside);
-      mask = mix(mask, stackMask * invInside, inside);
-      glow = mix(glow, stackGlow * invInside, inside);
-    }
+    // The stack over the weighted blend, which shows through where no layer covers.
+    surface = stackSurface + surface * stackKeep;
+    mask = stackMask + mask * stackKeep;
+    glow = stackGlow + glow * stackKeep;
 
     // Spots share one color here, so stacking them is order-independent: 1 - prod(1 - a).
     float o = mask.a;
